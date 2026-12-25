@@ -1,3 +1,5 @@
+# ruff: noqa: BLE001
+
 import asyncio
 import logging
 from typing import Any
@@ -95,7 +97,6 @@ EMO_OPTIONS_SCHEMA = probatio.Schema(
 
 @config_entries.HANDLERS.register(DOMAIN)
 class EmotivaConfigFlow(ConfigFlow):
-    CONNECTION_CLASS = config_entries.CONN_CLASS_LOCAL_PUSH
     VERSION = CONFIG_ENTRY_VERSION
 
     def __init__(self):
