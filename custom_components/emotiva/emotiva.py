@@ -1,3 +1,5 @@
+# ruff: noqa: BLE001, UP031
+
 import asyncio
 import logging
 import socket
@@ -6,7 +8,7 @@ import time
 
 import asyncio_datagram
 from asyncping3 import ping
-from lxml import etree
+from lxml import etree  # type: ignore
 
 from .const import CONF_PING_ENABLED, CONF_PING_INTERVAL
 
@@ -37,6 +39,17 @@ class PingWatcherService:
         self._stop = False
         self._on_state_change = on_state_change
 
+    async def _ping(self, timeout):
+        # asyncping3 lets socket errors through, e.g. "Network unreachable" while
+        # this host has no link. Count them as a failed ping.
+        try:
+            return await ping(self._host, timeout=timeout)
+        except PermissionError:
+            raise
+        except OSError as err:
+            _LOGGER.debug("Ping to %s failed: %s", self._host, err)
+            return None
+
     async def start(self):
         """Monitor connectivity and manage automatic reloads."""
         is_enabled = self._config_entry.options.get(CONF_PING_ENABLED, True)
@@ -48,10 +61,10 @@ class PingWatcherService:
 
         try:
             while not self._stop:
-                _ping = await ping(self._host, timeout=4)
+                _ping = await self._ping(4)
                 if not _ping:
                     await asyncio.sleep(2)  # Quick retry
-                    _ping = await ping(self._host, timeout=4)
+                    _ping = await self._ping(4)
 
                 if _ping:
                     await asyncio.sleep(interval)
@@ -66,7 +79,7 @@ class PingWatcherService:
                 self._on_state_change(False)
 
             while not self._stop:
-                if await ping(self._host, timeout=1):
+                if await self._ping(1):
                     _LOGGER.warning(
                         "Connectivity re-established with %s. Reloading configuration in 30s.",
                         self._host,
@@ -201,25 +214,23 @@ class EmotivaNotifiers:
 
 
 class Emotiva:
-    XML_HEADER = '<?xml version="1.0" encoding="utf-8"?>'.encode("utf-8")
+    XML_HEADER = b'<?xml version="1.0" encoding="utf-8"?>'
     DISCOVER_REQ_PORT = 7000
     DISCOVER_RESP_PORT = 7001
 
-    NOTIFY_EVENTS = set(
-        [
-            "power",
-            "zone2_power",
-            "source",
-            "mode",
-            "volume",
-            "audio_input",
-            "audio_bits",
-            "audio_bitstream",
-            "video_input",
-            "video_format",
-            "video_space",
-        ]
-    ).union(set(["input_%d" % d for d in range(1, 9)]))
+    NOTIFY_EVENTS = {
+        "power",
+        "zone2_power",
+        "source",
+        "mode",
+        "volume",
+        "audio_input",
+        "audio_bits",
+        "audio_bitstream",
+        "video_input",
+        "video_format",
+        "video_space",
+    }.union({"input_%d" % d for d in range(1, 9)})
 
     def __init__(
         self,
@@ -252,45 +263,43 @@ class Emotiva:
         self._udp_stream: asyncio_datagram.DatagramClient | None = None
         self._callbacks = set()
         self.is_online = True
-        self._all_events = set(
-            [
-                "power",
-                "source",
-                "dim",
-                "mode",
-                "speaker_preset",
-                "center",
-                "subwoofer",
-                "surround",
-                "back",
-                "volume",
-                "loudness",
-                "treble",
-                "bass",
-                "zone2_power",
-                "zone2_volume",
-                "zone2_input",
-                "tuner_band",
-                "tuner_channel",
-                "tuner_signal",
-                "tuner_program",
-                "tuner_RDS",
-                "audio_input",
-                "audio_bitstream",
-                "audio_bits",
-                "video_input",
-                "video_format",
-                "video_space",
-                "input_1",
-                "input_2",
-                "input_3",
-                "input_4",
-                "input_5",
-                "input_6",
-                "input_7",
-                "input_8",
-            ]
-        )
+        self._all_events = {
+            "power",
+            "source",
+            "dim",
+            "mode",
+            "speaker_preset",
+            "center",
+            "subwoofer",
+            "surround",
+            "back",
+            "volume",
+            "loudness",
+            "treble",
+            "bass",
+            "zone2_power",
+            "zone2_volume",
+            "zone2_input",
+            "tuner_band",
+            "tuner_channel",
+            "tuner_signal",
+            "tuner_program",
+            "tuner_RDS",
+            "audio_input",
+            "audio_bitstream",
+            "audio_bits",
+            "video_input",
+            "video_format",
+            "video_space",
+            "input_1",
+            "input_2",
+            "input_3",
+            "input_4",
+            "input_5",
+            "input_6",
+            "input_7",
+            "input_8",
+        }
         self.ping_watcher = PingWatcherService(
             self._hass, self._config_entry, ip, self.set_online_state
         )
@@ -386,10 +395,8 @@ class Emotiva:
 
         self._events = events
 
-        self._current_state: dict[str, str | None] = dict(
-            ((ev, None) for ev in self._events)
-        )
-        self._current_state.update(dict((m[1], None) for m in self._modes.values()))
+        self._current_state: dict[str, str | None] = {ev: None for ev in self._events}
+        self._current_state.update({m[1]: None for m in self._modes.values()})
         # Add states for the initial music modes
         self._current_state.update(
             {
@@ -551,7 +558,7 @@ class Emotiva:
             if self._udp_stream is not None:
                 _LOGGER.debug("Disconnecting from control socket")
                 self._udp_stream.close()
-        except IOError as e:
+        except OSError as e:
             _LOGGER.critical(
                 "Cannot disconnect from control socket %d: %s",
                 e.errno,
@@ -686,7 +693,7 @@ class Emotiva:
             if elem.tag.startswith("mode_"):
                 for v in self._modes.items():
                     if v[1][1] == elem.tag and v[1][2] != visible:
-                        v[1][2] = True if visible == "true" else False
+                        v[1][2] = visible == "true"
                         _LOGGER.debug(
                             " Changing visibility of %s to %s", elem.tag, visible
                         )
@@ -849,9 +856,7 @@ class Emotiva:
 
     @property
     def power(self):
-        if self._current_state["power"] == "On":
-            return True
-        return False
+        return self._current_state["power"] == "On"
 
     @property
     def volume_level(self):
